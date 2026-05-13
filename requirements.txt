@@ -1,0 +1,28 @@
+# Phase 0/1: Web + STT
+fastapi
+uvicorn[standard]
+websockets
+faster-whisper
+python-dotenv
+pydantic-settings
+psycopg2-binary
+pgvector
+soundfile
+numpy
+
+# Phase 2: TTS
+piper-tts
+
+# Phase 3: LLM
+# Hinweis: torch separat installieren mit passendem CUDA-Index, z.B.
+#   pip install torch --index-url https://download.pytorch.org/whl/cu121
+# transformers/accelerate/bitsandbytes ueber pip:
+transformers
+accelerate
+bitsandbytes
+
+# Phase 4: Tools
+psutil
+
+# Phase 5: RAG
+sentence-transformers

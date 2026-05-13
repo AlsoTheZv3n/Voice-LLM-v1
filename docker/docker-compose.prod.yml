@@ -1,0 +1,62 @@
+# Prod-Stack (Phase 8): GPU-App + DB + Nginx WSS.
+# Vor dem Start:
+#   - docker/nginx/ssl/cert.pem und key.pem bereitstellen (Let's Encrypt oder self-signed)
+#   - .env mit DOCKER_USERNAME, POSTGRES_PASSWORD etc. setzen
+#   - docker compose -f docker/docker-compose.prod.yml up -d
+
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    container_name: voice-it-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD muss gesetzt sein}
+      POSTGRES_DB: ${POSTGRES_DB:-it_agent}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    image: ${DOCKER_USERNAME}/voice-it-agent:latest
+    container_name: voice-it-app
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD muss gesetzt sein}@db:5432/${POSTGRES_DB:-it_agent}
+      DEVICE: cuda
+    volumes:
+      - hf_cache:/root/.cache/huggingface
+      - voice_models:/app/tts/voices
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    restart: unless-stopped
+
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: voice-it-nginx
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/ssl:/etc/nginx/ssl:ro
+    restart: unless-stopped
+
+volumes:
+  db_data:
+  hf_cache:
+  voice_models:

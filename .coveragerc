@@ -1,0 +1,18 @@
+[run]
+branch = True
+source = stt, tts, llm, tools, rag, pipeline, main, config
+omit =
+    tests/*
+    .venv/*
+    training/*
+    files/*
+    scripts/*
+
+[report]
+exclude_lines =
+    pragma: no cover
+    if __name__ == .__main__.:
+    raise NotImplementedError
+    pass
+show_missing = True
+skip_covered = False

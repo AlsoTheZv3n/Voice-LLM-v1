@@ -1,0 +1,48 @@
+name: CD
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: cd-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build, Push & Deploy
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Docker Hub Login
+        run: echo "${{ secrets.DOCKER_PASSWORD }}" | docker login -u "${{ secrets.DOCKER_USERNAME }}" --password-stdin
+
+      - name: Build GPU Image
+        run: |
+          docker build \
+            -f docker/Dockerfile.gpu \
+            -t ${{ secrets.DOCKER_USERNAME }}/voice-it-agent:latest \
+            -t ${{ secrets.DOCKER_USERNAME }}/voice-it-agent:${{ github.sha }} \
+            .
+
+      - name: Push Image
+        run: |
+          docker push ${{ secrets.DOCKER_USERNAME }}/voice-it-agent:latest
+          docker push ${{ secrets.DOCKER_USERNAME }}/voice-it-agent:${{ github.sha }}
+
+      - name: Deploy via SSH
+        uses: appleboy/ssh-action@v1
+        with:
+          host: ${{ secrets.SERVER_HOST }}
+          username: ${{ secrets.SERVER_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          script: |
+            set -e
+            cd /opt/voice-it-agent
+            git pull origin main
+            docker compose -f docker/docker-compose.prod.yml pull
+            docker compose -f docker/docker-compose.prod.yml up -d --remove-orphans
+            docker system prune -f
+            echo "Deploy abgeschlossen: $(date)"

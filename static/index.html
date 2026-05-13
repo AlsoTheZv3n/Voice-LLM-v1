@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <title>Voice IT Agent</title>
+  <style>
+    body { font-family: sans-serif; max-width: 720px; margin: 30px auto; padding: 0 20px; }
+    h2 { margin-bottom: 4px; }
+    #status { color: #666; margin: 6px 0 14px; }
+    button { padding: 10px 18px; margin: 5px 5px 5px 0; font-size: 16px; cursor: pointer;
+             border-radius: 6px; border: 1px solid #aaa; background: #f8f8f8; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.primary { background: #2266cc; color: white; border-color: #2266cc; }
+    button.danger { background: #f5f5f5; }
+    #output { background: #f7f7f7; padding: 14px; min-height: 50px;
+              border-radius: 6px; margin-top: 12px; }
+    #log { background: #fafafa; padding: 10px; height: 220px; overflow-y: auto;
+           font-size: 13px; font-family: monospace; border: 1px solid #ddd;
+           border-radius: 6px; margin-top: 12px; }
+    .recording { background: #cc3333; color: white; border-color: #cc3333; }
+  </style>
+</head>
+<body>
+  <h2>Voice IT Agent</h2>
+  <div id="status">Verbinde...</div>
+
+  <button id="recBtn" class="primary" disabled>Sprechen</button>
+  <button id="resetBtn" class="danger">Session Reset</button>
+
+  <h3>Letzte Aktion</h3>
+  <div id="output">-</div>
+
+  <h3>Log</h3>
+  <div id="log"></div>
+
+  <script>
+    const ws = new WebSocket(`ws://${location.host}/ws`);
+    let mediaRecorder, chunks = [];
+    const audioQueue = [];
+    let isPlaying = false;
+    let recording = false;
+
+    const $ = (id) => document.getElementById(id);
+    const log = (msg) => {
+      const div = $("log");
+      div.innerHTML += `<div>${new Date().toLocaleTimeString()} - ${msg}</div>`;
+      div.scrollTop = div.scrollHeight;
+    };
+
+    ws.onopen = () => { $("status").textContent = "Verbunden"; $("recBtn").disabled = false; log("Verbunden"); };
+    ws.onclose = () => { $("status").textContent = "Getrennt"; $("recBtn").disabled = true; log("Verbindung geschlossen"); };
+    ws.onerror = (e) => log("WS-Fehler: " + e);
+
+    ws.onmessage = (e) => {
+      if (typeof e.data === "string") {
+        if (e.data === "__END__") { log("Agent fertig"); return; }
+        if (e.data === "__EMPTY__") {
+          log("Nichts verstanden - bitte deutlicher sprechen");
+          $("output").textContent = "Nichts verstanden";
+          return;
+        }
+        if (e.data === "__RESET_OK__") { log("Session zurueckgesetzt"); $("output").textContent = "Session zurueckgesetzt"; return; }
+        log("Server: " + e.data);
+        return;
+      }
+      audioQueue.push(e.data);
+      if (!isPlaying) playNext();
+    };
+
+    function playNext() {
+      if (audioQueue.length === 0) { isPlaying = false; return; }
+      isPlaying = true;
+      const blob = new Blob([audioQueue.shift()], { type: "audio/wav" });
+      const audio = new Audio(URL.createObjectURL(blob));
+      audio.onended = playNext;
+      audio.onerror = () => { log("Audio-Fehler"); playNext(); };
+      audio.play().catch(err => { log("play() blockiert: " + err.message); playNext(); });
+    }
+
+    async function startRecording() {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaRecorder = new MediaRecorder(stream);
+      chunks = [];
+      mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) chunks.push(e.data); };
+      mediaRecorder.onstop = async () => {
+        const blob = new Blob(chunks, { type: mediaRecorder.mimeType });
+        log(`Sende ${blob.size} bytes (${mediaRecorder.mimeType})`);
+        $("output").textContent = "Verarbeite...";
+        ws.send(await blob.arrayBuffer());
+        stream.getTracks().forEach(t => t.stop());
+      };
+      mediaRecorder.start();
+      recording = true;
+      $("recBtn").textContent = "Stoppen";
+      $("recBtn").classList.add("recording");
+      log("Aufnahme laeuft");
+    }
+
+    function stopRecording() {
+      mediaRecorder.stop();
+      recording = false;
+      $("recBtn").textContent = "Sprechen";
+      $("recBtn").classList.remove("recording");
+    }
+
+    $("recBtn").onclick = () => recording ? stopRecording() : startRecording();
+
+    $("resetBtn").onclick = () => {
+      ws.send("__RESET__");
+      audioQueue.length = 0;
+      log("Reset gesendet");
+    };
+
+    // Spacebar als Push-to-Talk
+    document.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && !recording && !e.repeat) { e.preventDefault(); startRecording(); }
+    });
+    document.addEventListener("keyup", (e) => {
+      if (e.code === "Space" && recording) { e.preventDefault(); stopRecording(); }
+    });
+  </script>
+</body>
+</html>
